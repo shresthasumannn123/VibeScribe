@@ -1,0 +1,612 @@
+@page "/journal/create"
+@page "/journal/edit/{Id:int}"
+@using VibeScribe.Models
+@using VibeScribe.Data
+@using VibeScribe.Components.UI
+@inject DatabaseService DbService
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="editor-container animate-fade-in">
+    <!-- Top Header Bar -->
+    <div class="editor-header">
+        <button class="btn btn-secondary btn-sm" @onclick="Cancel">
+            <span>← Back</span>
+        </button>
+        
+        <div class="header-center">
+            <input type="text" class="header-title-input" @bind="Entry.Title" placeholder="Untitled Entry" />
+        </div>
+        
+        <div class="header-actions">
+            <button class="btn btn-icon" @onclick="TogglePreview" title="@(showPreview ? "Hide Preview" : "Show Preview")">
+                @(showPreview ? "👁️" : "👁️‍🗨️")
+            </button>
+            @if (Id != 0)
+            {
+                <button class="btn btn-danger btn-sm" @onclick="DeleteEntry" title="Delete Entry">🗑️</button>
+            }
+            <button class="btn btn-primary" @onclick="SaveEntry">Save Entry</button>
+        </div>
+    </div>
+
+    <!-- Main Editor Area -->
+    <div class="editor-main">
+        <!-- Editor Sidebar - Metadata & Moods & Tags -->
+        <div class="editor-sidebar">
+            <div class="sidebar-section">
+                <label class="sidebar-label">📅 Date</label>
+                <input type="date" class="sidebar-date-input" @bind="Entry.Date" disabled="@(Id != 0)" />
+            </div>
+
+            <div class="sidebar-section">
+                <label class="sidebar-label">� How are you feeling?</label>
+                <MoodSelector Moods="Moods" @bind-SelectedPrimaryId="Entry.PrimaryMoodId" @bind-SelectedSecondaryIds="SelectedSecondaryIds" />
+            </div>
+
+            <div class="sidebar-section">
+                <label class="sidebar-label">🏷️ Tags</label>
+                <TagSelector AvailableTags="Tags" @bind-SelectedTagIds="SelectedTagIds" OnCustomTagAdded="AddCustomTag" />
+            </div>
+        </div>
+
+        <!-- Content Area (Split View or Single) -->
+        <div class="editor-content-area">
+            <!-- Toolbar -->
+            <div class="editor-toolbar">
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("**", "**")' title="Bold">
+                    <strong>B</strong>
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("*", "*")' title="Italic">
+                    <em>I</em>
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("# ", "")' title="Heading 1">
+                    H1
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("## ", "")' title="Heading 2">
+                    H2
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("### ", "")' title="Heading 3">
+                    H3
+                </button>
+                <div class="toolbar-divider"></div>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("- ", "")' title="Bullet List">
+                    •
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("1. ", "")' title="Numbered List">
+                    1.
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("> ", "")' title="Quote">
+                    ❝
+                </button>
+                <div class="toolbar-divider"></div>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("[", "](url)")' title="Link">
+                    🔗
+                </button>
+                <button class="toolbar-btn" @onclick='() => InsertMarkdown("`", "`")' title="Code">
+                    &lt;/&gt;
+                </button>
+            </div>
+
+            <!-- Split View Container -->
+            <div class="split-view @(showPreview ? "preview-enabled" : "")">
+                <!-- Editor Pane -->
+                <div class="editor-pane">
+                    <textarea 
+                        id="editor-content" 
+                        class="markdown-editor" 
+                        @bind="Entry.Content" 
+                        @bind:event="oninput"
+                        placeholder="Start writing your story...&#10;&#10;You can use markdown:&#10;# Heading&#10;**bold** *italic*&#10;- bullet points&#10;> quotes"></textarea>
+                </div>
+
+                <!-- Preview Pane -->
+                @if (showPreview)
+                {
+                    <div class="preview-pane">
+                        <div class="preview-content">
+                            @((MarkupString)ConvertMarkdownToHtml(Entry.Content ?? ""))
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private JournalEntry Entry = new JournalEntry { Date = DateTime.Now };
+    private List<Mood> Moods = new();
+    private List<Tag> Tags = new();
+    
+    private List<int> SelectedSecondaryIds = new();
+    private List<int> SelectedTagIds = new();
+    
+    private bool showPreview = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Moods = await DbService.GetMoodsAsync();
+        Tags = await DbService.GetTagsAsync();
+
+        if (Id != 0)
+        {
+            Entry = await DbService.GetEntryAsync(Id);
+            if (Entry == null)
+            {
+                Nav.NavigateTo("/journal");
+                return;
+            }
+            
+            if (!string.IsNullOrEmpty(Entry.SecondaryMoodIds))
+                SelectedSecondaryIds = Entry.SecondaryMoodIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+                
+            if (!string.IsNullOrEmpty(Entry.TagIds))
+                SelectedTagIds = Entry.TagIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+        }
+        else
+        {
+            var existing = await DbService.GetEntryByDateAsync(DateTime.Now);
+            if (existing != null)
+            {
+                Nav.NavigateTo($"/journal/edit/{existing.Id}");
+            }
+        }
+    }
+
+    private void TogglePreview()
+    {
+        showPreview = !showPreview;
+    }
+
+    private string ConvertMarkdownToHtml(string markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+            return "<p style='color: var(--text-secondary); opacity: 0.6;'>Preview will appear here...</p>";
+
+        // Basic markdown to HTML conversion
+        var html = markdown;
+
+        // Headers
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^### (.+)$", "<h3>$1</h3>", System.Text.RegularExpressions.RegexOptions.Multiline);
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^## (.+)$", "<h2>$1</h2>", System.Text.RegularExpressions.RegexOptions.Multiline);
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^# (.+)$", "<h1>$1</h1>", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        // Bold and Italic
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"\*\*(.+?)\*\*", "<strong>$1</strong>");
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"\*(.+?)\*", "<em>$1</em>");
+
+        // Links
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"\[([^\]]+)\]\(([^\)]+)\)", "<a href='$2' target='_blank'>$1</a>");
+
+        // Inline code
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"`([^`]+)`", "<code>$1</code>");
+
+        // Lists
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^- (.+)$", "<li>$1</li>", System.Text.RegularExpressions.RegexOptions.Multiline);
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^(\d+)\. (.+)$", "<li>$2</li>", System.Text.RegularExpressions.RegexOptions.Multiline);
+        
+        // Wrap consecutive <li> in <ul>
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"(<li>.*?</li>\s*)+", "<ul>$0</ul>", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+        // Blockquotes
+        html = System.Text.RegularExpressions.Regex.Replace(html, @"^> (.+)$", "<blockquote>$1</blockquote>", System.Text.RegularExpressions.RegexOptions.Multiline);
+
+        // Line breaks
+        html = html.Replace("\n", "<br/>");
+
+        return html;
+    }
+
+    private async Task AddCustomTag(string name)
+    {
+        var newTag = new Tag { Name = name, Category = "Custom", IsPreBuilt = false };
+        await DbService.SaveTagAsync(newTag);
+        Tags = await DbService.GetTagsAsync();
+        SelectedTagIds.Add(newTag.Id);
+    }
+
+    private async Task InsertMarkdown(string prefix, string suffix)
+    {
+        await JS.InvokeVoidAsync("insertAtCursor", "editor-content", prefix, suffix);
+    }
+
+    private async Task SaveEntry()
+    {
+        if (string.IsNullOrWhiteSpace(Entry.Title)) return;
+        if (Entry.PrimaryMoodId == 0) return;
+
+        if (Id == 0)
+        {
+            var existing = await DbService.GetEntryByDateAsync(Entry.Date);
+            if (existing != null && existing.Id != Entry.Id) return;
+        }
+
+        Entry.SecondaryMoodIds = string.Join(",", SelectedSecondaryIds);
+        Entry.TagIds = string.Join(",", SelectedTagIds);
+
+        await DbService.SaveEntryAsync(Entry);
+        Nav.NavigateTo("/journal");
+    }
+
+    private async Task DeleteEntry()
+    {
+        await DbService.DeleteEntryAsync(Entry);
+        Nav.NavigateTo("/journal");
+    }
+
+    private void Cancel()
+    {
+        Nav.NavigateTo("/journal");
+    }
+}
+
+<script>
+    window.insertAtCursor = (elementId, prefix, suffix) => {
+        const el = document.getElementById(elementId);
+        if (el) {
+            const start = el.selectionStart;
+            const end = el.selectionEnd;
+            const text = el.value;
+            const before = text.substring(0, start);
+            const selected = text.substring(start, end);
+            const after = text.substring(end);
+            
+            el.value = before + prefix + selected + suffix + after;
+            el.selectionStart = start + prefix.length;
+            el.selectionEnd = end + prefix.length;
+            el.focus();
+            
+            // Trigger input event for Blazor binding
+            const event = new Event('input', { bubbles: true });
+            el.dispatchEvent(event);
+        }
+    };
+</script>
+
+<style>
+    .editor-container {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+        padding: 20px;
+        max-width: 100%;
+    }
+
+    /* Header */
+    .editor-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 15px 20px;
+        background: var(--glass-bg);
+        backdrop-filter: blur(16px);
+        border-radius: 16px;
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--card-shadow);
+        margin-bottom: 20px;
+    }
+
+    .header-center {
+        flex: 1;
+        margin: 0 20px;
+    }
+
+    .header-title-input {
+        width: 100%;
+        border: none;
+        background: transparent;
+        font-size: 1.5rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        outline: none;
+        text-align: center;
+        padding: 5px 10px;
+    }
+
+    .header-title-input::placeholder {
+        color: var(--text-secondary);
+        opacity: 0.5;
+    }
+
+    .header-actions {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+    }
+
+    .btn-icon {
+        padding: 10px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 1.2rem;
+    }
+
+    .btn-icon:hover {
+        background: var(--accent-light);
+        transform: translateY(-1px);
+    }
+
+    /* Main Layout */
+    .editor-main {
+        flex: 1;
+        display: flex;
+        gap: 20px;
+        overflow: hidden;
+        min-height: 0;
+    }
+
+    /* Sidebar */
+    .editor-sidebar {
+        width: 300px;
+        background: var(--glass-bg);
+        backdrop-filter: blur(16px);
+        border-radius: 16px;
+        border: 1px solid var(--glass-border);
+        padding: 25px;
+        overflow-y: auto;
+        box-shadow: var(--card-shadow);
+    }
+
+    .sidebar-section {
+        margin-bottom: 30px;
+    }
+
+    .sidebar-label {
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: 12px;
+        display: block;
+    }
+
+    .sidebar-date-input {
+        width: 100%;
+        padding: 10px;
+        border-radius: 8px;
+        border: 2px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-family: var(--font-family);
+        font-size: 0.95rem;
+        transition: all 0.2s;
+    }
+
+    .sidebar-date-input:focus {
+        outline: none;
+        border-color: var(--accent-color);
+    }
+
+    /* Content Area */
+    .editor-content-area {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        background: var(--glass-bg);
+        backdrop-filter: blur(16px);
+        border-radius: 16px;
+        border: 1px solid var(--glass-border);
+        box-shadow: var(--card-shadow);
+        overflow: hidden;
+    }
+
+    /* Toolbar */
+    .editor-toolbar {
+        display: flex;
+        gap: 8px;
+        padding: 15px 20px;
+        border-bottom: 2px solid var(--border-color);
+        background: var(--bg-primary);
+        flex-wrap: wrap;
+    }
+
+    .toolbar-btn {
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        width: 36px;
+        height: 36px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        color: var(--text-primary);
+        font-weight: 600;
+        font-size: 0.9rem;
+        transition: all 0.2s;
+    }
+
+    .toolbar-btn:hover {
+        background: var(--accent-color);
+        color: white;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(108, 92, 231, 0.3);
+    }
+
+    .toolbar-divider {
+        width: 1px;
+        background: var(--border-color);
+        margin: 0 5px;
+    }
+
+    /* Split View */
+    .split-view {
+        flex: 1;
+        display: flex;
+        overflow: hidden;
+        min-height: 0;
+    }
+
+    .split-view.preview-enabled .editor-pane {
+        width: 50%;
+        border-right: 2px solid var(--border-color);
+    }
+
+    .split-view:not(.preview-enabled) .editor-pane {
+        width: 100%;
+    }
+
+    /* Editor Pane */
+    .editor-pane {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .markdown-editor {
+        flex: 1;
+        width: 100%;
+        border: none;
+        background: transparent;
+        resize: none;
+        font-size: 1.1rem;
+        line-height: 1.8;
+        color: var(--text-primary);
+        outline: none;
+        padding: 30px;
+        font-family: 'Georgia', 'Times New Roman', serif;
+        overflow-y: auto;
+    }
+
+    .markdown-editor::placeholder {
+        color: var(--text-secondary);
+        opacity: 0.5;
+    }
+
+    /* Preview Pane */
+    .preview-pane {
+        flex: 1;
+        width: 50%;
+        overflow-y: auto;
+        background: var(--bg-primary);
+    }
+
+    .preview-content {
+        padding: 30px;
+        font-size: 1.1rem;
+        line-height: 1.8;
+        color: var(--text-primary);
+        font-family: 'Georgia', 'Times New Roman', serif;
+    }
+
+    .preview-content h1 {
+        font-size: 2.5rem;
+        margin-bottom: 20px;
+        color: var(--text-primary);
+    }
+
+    .preview-content h2 {
+        font-size: 2rem;
+        margin-bottom: 18px;
+        margin-top: 30px;
+        color: var(--text-primary);
+    }
+
+    .preview-content h3 {
+        font-size: 1.5rem;
+        margin-bottom: 15px;
+        margin-top: 25px;
+        color: var(--text-primary);
+    }
+
+    .preview-content p {
+        margin-bottom: 15px;
+    }
+
+    .preview-content strong {
+        font-weight: 700;
+        color: var(--text-primary);
+    }
+
+    .preview-content em {
+        font-style: italic;
+    }
+
+    .preview-content ul {
+        margin-left: 25px;
+        margin-bottom: 15px;
+    }
+
+    .preview-content li {
+        margin-bottom: 8px;
+        line-height: 1.6;
+    }
+
+    .preview-content blockquote {
+        border-left: 4px solid var(--accent-color);
+        padding-left: 20px;
+        margin: 20px 0;
+        color: var(--text-secondary);
+        font-style: italic;
+    }
+
+    .preview-content code {
+        background: var(--bg-secondary);
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-family: 'Consolas', 'Monaco', monospace;
+        font-size: 0.9em;
+    }
+
+    .preview-content a {
+        color: var(--accent-color);
+        text-decoration: underline;
+    }
+
+    /* Responsive */
+    @@media (max-width: 1024px) {
+        .editor-main {
+            flex-direction: column;
+        }
+
+        .editor-sidebar {
+            width: 100%;
+            max-height: 300px;
+        }
+
+        .split-view.preview-enabled .editor-pane {
+            width: 100%;
+            border-right: none;
+            border-bottom: 2px solid var(--border-color);
+            height: 50%;
+        }
+
+        .preview-pane {
+            width: 100%;
+            height: 50%;
+        }
+    }
+
+    @@media (max-width: 768px) {
+        .editor-container {
+            padding: 10px;
+        }
+
+        .header-title-input {
+            font-size: 1.2rem;
+        }
+
+        .markdown-editor,
+        .preview-content {
+            padding: 20px;
+            font-size: 1rem;
+        }
+
+        .editor-toolbar {
+            padding: 10px;
+        }
+
+        .toolbar-btn {
+            width: 32px;
+            height: 32px;
+            font-size: 0.85rem;
+        }
+    }
+</style>

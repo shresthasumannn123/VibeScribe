@@ -1,0 +1,207 @@
+@page "/settings"
+@inject IJSRuntime JS
+@inject VibeScribe.Services.SecurityService Security
+@inject VibeScribe.Services.PdfExportService PdfService
+@inject VibeScribe.Data.DatabaseService DbService
+@using System.IO
+
+<div class="animate-fade-in">
+    <h2>Settings</h2>
+
+    <div class="card glass-panel" style="border: none;">
+        <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 20px;">
+            <span style="font-size: 1.5rem;">🎨</span>
+            <h3 style="margin: 0;">Appearance</h3>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 0;">
+            <div>
+                <span style="font-weight: 600;">Dark Mode</span>
+                <p style="margin: 0; font-size: 0.85rem;">Switch between light and dark themes</p>
+            </div>
+            <label class="switch">
+                <input type="checkbox" @bind="IsDarkMode" @bind:after="ToggleTheme">
+                <span class="slider round"></span>
+            </label>
+        </div>
+    </div>
+
+    <div class="card glass-panel" style="border: none;">
+        <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 20px;">
+            <span style="font-size: 1.5rem;">🔒</span>
+            <h3 style="margin: 0;">Security</h3>
+        </div>
+        <p style="margin-bottom: 15px;">Protect your journal with a 4-digit PIN.</p>
+        <div class="input-group" style="max-width: 300px;">
+            <input type="password" class="form-control" placeholder="Enter new PIN" maxlength="4" @bind="NewPin" style="text-align: center; letter-spacing: 5px; font-size: 1.2rem;" />
+            <button class="btn btn-primary" style="margin-top: 15px; width: 100%;" @onclick="SavePin">Set PIN</button>
+            @if (PinSaved)
+            {
+                <div style="color: var(--success-color); margin-top: 10px; text-align: center; font-weight: 600;">PIN Saved Successfully!</div>
+            }
+        </div>
+    </div>
+
+    <div class="card glass-panel" style="border: none;">
+        <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 20px;">
+            <span style="font-size: 1.5rem;">📤</span>
+            <h3 style="margin: 0;">Export Data</h3>
+        </div>
+        <p style="margin-bottom: 15px;">Export your journal entries to PDF for backup or printing.</p>
+        <div class="grid-2" style="margin-bottom: 15px;">
+            <div>
+                <label>From</label>
+                <input type="date" class="form-control" @bind="ExportFrom" />
+            </div>
+            <div>
+                <label>To</label>
+                <input type="date" class="form-control" @bind="ExportTo" />
+            </div>
+        </div>
+        <button class="btn btn-secondary" style="width: 100%;" @onclick="ExportPdf" disabled="@IsExporting">
+            <span class="icon">📄</span> @(IsExporting ? "Exporting..." : "Export to PDF")
+        </button>
+        @if (!string.IsNullOrEmpty(ExportMessage))
+        {
+            <div style="margin-top: 10px; color: var(--success-color); text-align: center;">@ExportMessage</div>
+        }
+    </div>
+</div>
+
+@code {
+    private bool IsDarkMode = false;
+    private string NewPin;
+    private bool PinSaved;
+    
+    private DateTime ExportFrom = DateTime.Now.AddMonths(-1);
+    private DateTime ExportTo = DateTime.Now;
+    private bool IsExporting = false;
+    private string ExportMessage;
+
+    private async Task ToggleTheme()
+    {
+        if (IsDarkMode)
+        {
+            await JS.InvokeVoidAsync("document.documentElement.setAttribute", "data-theme", "dark");
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("document.documentElement.removeAttribute", "data-theme");
+        }
+    }
+
+    private void SavePin()
+    {
+        if (!string.IsNullOrEmpty(NewPin) && NewPin.Length == 4)
+        {
+            Security.SetPin(NewPin);
+            NewPin = "";
+            PinSaved = true;
+            StateHasChanged();
+            Task.Delay(2000).ContinueWith(_ => { PinSaved = false; InvokeAsync(StateHasChanged); });
+        }
+    }
+
+    private async Task ExportPdf()
+    {
+        IsExporting = true;
+        ExportMessage = "";
+        
+        try
+        {
+            var entries = await DbService.GetEntriesAsync();
+            var filtered = entries.Where(e => e.Date.Date >= ExportFrom.Date && e.Date.Date <= ExportTo.Date).OrderBy(e => e.Date).ToList();
+            
+            if (!filtered.Any())
+            {
+                ExportMessage = "No entries found in range.";
+                return;
+            }
+
+            var pdfBytes = PdfService.GeneratePdf(filtered, ExportFrom, ExportTo);
+            
+            // Save to Downloads or Documents
+            var fileName = $"Journal_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
+            var path = Path.Combine(FileSystem.AppDataDirectory, fileName);
+            
+            // For desktop, we might want to save to a more accessible location or prompt
+            // But for MAUI Blazor Hybrid, accessing file system directly is possible.
+            // Let's try to save to MyDocuments if possible, or just AppData and tell user.
+            
+            var docsPath = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            var finalPath = Path.Combine(docsPath, fileName);
+            
+            await File.WriteAllBytesAsync(finalPath, pdfBytes);
+            
+            ExportMessage = $"Exported to: {finalPath}";
+            
+            // Optional: Open the file
+            // await Launcher.Default.OpenAsync(new OpenFileRequest("Journal Export", new ReadOnlyFile(finalPath)));
+        }
+        catch (Exception ex)
+        {
+            ExportMessage = $"Error: {ex.Message}";
+        }
+        finally
+        {
+            IsExporting = false;
+        }
+    }
+}
+
+<style>
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 50px;
+      height: 24px;
+    }
+
+    .switch input { 
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: #ccc;
+      transition: .4s;
+    }
+
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 16px;
+      width: 16px;
+      left: 4px;
+      bottom: 4px;
+      background-color: white;
+      transition: .4s;
+    }
+
+    input:checked + .slider {
+      background-color: var(--accent-color);
+    }
+
+    input:focus + .slider {
+      box-shadow: 0 0 1px var(--accent-color);
+    }
+
+    input:checked + .slider:before {
+      transform: translateX(26px);
+    }
+
+    .slider.round {
+      border-radius: 34px;
+    }
+
+    .slider.round:before {
+      border-radius: 50%;
+    }
+</style>

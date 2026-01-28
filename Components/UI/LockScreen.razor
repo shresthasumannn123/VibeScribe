@@ -1,0 +1,33 @@
+@inject VibeScribe.Services.SecurityService Security
+
+<div class="lock-screen" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--bg-primary); z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center;">
+    <h2>Welcome Back</h2>
+    <p>Enter PIN to unlock</p>
+    <input type="password" class="form-control" style="width: 200px; text-align: center; font-size: 1.5rem; letter-spacing: 5px;" maxlength="4" @bind="Pin" @onkeyup="Check" />
+    @if (IsError)
+    {
+        <p style="color: var(--danger-color); margin-top: 10px;">Incorrect PIN</p>
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback OnUnlocked { get; set; }
+    private string Pin;
+    private bool IsError;
+
+    private async Task Check(KeyboardEventArgs e)
+    {
+        if (Pin?.Length == 4)
+        {
+            if (Security.CheckPin(Pin))
+            {
+                await OnUnlocked.InvokeAsync();
+            }
+            else
+            {
+                IsError = true;
+                Pin = "";
+            }
+        }
+    }
+}

@@ -1,0 +1,150 @@
+@page "/analytics"
+@using VibeScribe.Models
+@using VibeScribe.Data
+@inject DatabaseService DbService
+
+<div class="animate-fade-in">
+    <h2>Analytics</h2>
+
+    <div class="grid-3">
+        <div class="card glass-panel" style="border: none; text-align: center;">
+            <h4 style="margin-bottom: 10px; font-size: 1rem; color: var(--text-secondary);">Current Streak</h4>
+            <div style="font-size: 2.5rem; font-weight: 800; color: var(--accent-color); text-shadow: 0 4px 10px rgba(108, 92, 231, 0.3);">@CurrentStreak <span style="font-size: 1rem; font-weight: 500; color: var(--text-secondary);">Days</span></div>
+        </div>
+        <div class="card glass-panel" style="border: none; text-align: center;">
+            <h4 style="margin-bottom: 10px; font-size: 1rem; color: var(--text-secondary);">Longest Streak</h4>
+            <div style="font-size: 2.5rem; font-weight: 800; color: var(--success-color); text-shadow: 0 4px 10px rgba(0, 184, 148, 0.3);">@LongestStreak <span style="font-size: 1rem; font-weight: 500; color: var(--text-secondary);">Days</span></div>
+        </div>
+        <div class="card glass-panel" style="border: none; text-align: center;">
+            <h4 style="margin-bottom: 10px; font-size: 1rem; color: var(--text-secondary);">Total Entries</h4>
+            <div style="font-size: 2.5rem; font-weight: 800; color: var(--text-primary);">@TotalEntries</div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="card glass-panel" style="border: none;">
+            <h3>Mood Distribution</h3>
+            <!-- Simple Bar Chart for Mood Types -->
+            <div style="margin-top: 20px;">
+                @if (MoodTypeCounts.Any())
+                {
+                    @foreach (var mood in MoodTypeCounts)
+                    {
+                        var color = mood.Key == "Positive" ? "var(--success-color)" : (mood.Key == "Neutral" ? "var(--warning-color)" : "var(--danger-color)");
+                        <div style="margin-bottom: 15px;">
+                            <div style="display: flex; justify-content: space-between; margin-bottom: 5px; font-size: 0.9rem; font-weight: 600;">
+                                <span>@mood.Key</span>
+                                <span>@mood.Value (@(TotalEntries > 0 ? (mood.Value * 100 / TotalEntries) : 0)%)</span>
+                            </div>
+                            <div style="background: var(--bg-primary); height: 12px; border-radius: 6px; overflow: hidden; box-shadow: inset 0 1px 3px rgba(0,0,0,0.1);">
+                                <div style="background: @color; width: @(TotalEntries > 0 ? (mood.Value * 100 / TotalEntries) : 0)%; height: 100%; border-radius: 6px;"></div>
+                            </div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <p style="color: var(--text-secondary); text-align: center;">No mood data available.</p>
+                }
+            </div>
+        </div>
+
+        <div class="card glass-panel" style="border: none;">
+            <h3>Top Tags</h3>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px;">
+                @if (TopTags.Any())
+                {
+                    @foreach (var tag in TopTags)
+                    {
+                        <div style="background: var(--bg-primary); padding: 8px 14px; border-radius: 20px; border: 1px solid var(--border-color); display: flex; align-items: center; gap: 5px;">
+                            <span style="font-weight: 600; color: var(--accent-color);">#@tag.Key</span>
+                            <span style="color: var(--text-secondary); font-size: 0.8rem; background: rgba(0,0,0,0.05); padding: 2px 6px; border-radius: 10px;">@tag.Value</span>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <p style="color: var(--text-secondary); text-align: center; width: 100%;">No tags used yet.</p>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private int CurrentStreak;
+    private int LongestStreak;
+    private int TotalEntries;
+    private Dictionary<string, int> MoodTypeCounts = new();
+    private Dictionary<string, int> TopTags = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var entries = await DbService.GetEntriesAsync();
+        TotalEntries = entries.Count;
+        
+        CalculateStreaks(entries);
+        CalculateStats(entries);
+    }
+
+    private void CalculateStreaks(List<JournalEntry> entries)
+    {
+        if (!entries.Any()) return;
+
+        var dates = entries.Select(e => e.Date.Date).Distinct().OrderBy(d => d).ToList();
+        
+        // Current Streak
+        int current = 0;
+        var checkDate = DateTime.Now.Date;
+        if (!dates.Contains(checkDate)) checkDate = checkDate.AddDays(-1);
+        
+        while (dates.Contains(checkDate))
+        {
+            current++;
+            checkDate = checkDate.AddDays(-1);
+        }
+        CurrentStreak = current;
+
+        // Longest Streak
+        int longest = 0;
+        int temp = 0;
+        for (int i = 0; i < dates.Count; i++)
+        {
+            if (i > 0 && dates[i] == dates[i-1].AddDays(1))
+            {
+                temp++;
+            }
+            else
+            {
+                temp = 1;
+            }
+            if (temp > longest) longest = temp;
+        }
+        LongestStreak = longest;
+    }
+
+    private void CalculateStats(List<JournalEntry> entries)
+    {
+        // Moods
+        MoodTypeCounts = entries.Where(e => e.PrimaryMood != null)
+                                .GroupBy(e => e.PrimaryMood.Type)
+                                .ToDictionary(g => g.Key, g => g.Count());
+
+        // Tags
+        var tagCounts = new Dictionary<string, int>();
+        foreach (var entry in entries)
+        {
+            if (entry.Tags != null)
+            {
+                foreach (var tag in entry.Tags)
+                {
+                    if (tagCounts.ContainsKey(tag.Name))
+                        tagCounts[tag.Name]++;
+                    else
+                        tagCounts[tag.Name] = 1;
+                }
+            }
+        }
+        TopTags = tagCounts.OrderByDescending(x => x.Value).Take(10).ToDictionary(x => x.Key, x => x.Value);
+    }
+}

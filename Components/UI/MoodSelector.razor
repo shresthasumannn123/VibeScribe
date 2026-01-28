@@ -1,0 +1,109 @@
+@using VibeScribe.Models
+
+<div class="mood-selector">
+    <h4>Primary Mood (Required)</h4>
+    <div class="mood-grid">
+        @foreach (var mood in Moods)
+        {
+            <div class="mood-item @(SelectedPrimaryId == mood.Id ? "selected" : "")" @onclick="() => SelectPrimary(mood.Id)">
+                <span class="emoji">@mood.Emoji</span>
+                <span class="name">@mood.Name</span>
+            </div>
+        }
+    </div>
+
+    <h4>Secondary Moods (Max 2)</h4>
+    <div class="mood-grid">
+        @foreach (var mood in Moods)
+        {
+            <div class="mood-item @(SelectedSecondaryIds.Contains(mood.Id) ? "selected" : "")" @onclick="() => ToggleSecondary(mood.Id)">
+                <span class="emoji">@mood.Emoji</span>
+                <span class="name">@mood.Name</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public List<Mood> Moods { get; set; } = new();
+    [Parameter] public int SelectedPrimaryId { get; set; }
+    [Parameter] public EventCallback<int> SelectedPrimaryIdChanged { get; set; }
+    [Parameter] public List<int> SelectedSecondaryIds { get; set; } = new();
+    [Parameter] public EventCallback<List<int>> SelectedSecondaryIdsChanged { get; set; }
+
+    private async Task SelectPrimary(int id)
+    {
+        SelectedPrimaryId = id;
+        await SelectedPrimaryIdChanged.InvokeAsync(id);
+    }
+
+    private async Task ToggleSecondary(int id)
+    {
+        if (SelectedSecondaryIds.Contains(id))
+        {
+            SelectedSecondaryIds.Remove(id);
+        }
+        else
+        {
+            if (SelectedSecondaryIds.Count < 2)
+            {
+                SelectedSecondaryIds.Add(id);
+            }
+        }
+        await SelectedSecondaryIdsChanged.InvokeAsync(SelectedSecondaryIds);
+    }
+}
+
+<style>
+    .mood-selector h4 {
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        color: var(--text-secondary);
+        margin-bottom: 12px;
+        font-weight: 600;
+    }
+
+    .mood-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 20px;
+    }
+
+    .mood-item {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 12px;
+        border-radius: 20px;
+        background: var(--bg-primary);
+        border: 2px solid var(--border-color);
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+        box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        font-size: 0.85rem;
+    }
+
+    .mood-item:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        border-color: var(--accent-color);
+    }
+
+    .mood-item.selected {
+        background: linear-gradient(135deg, var(--accent-color), var(--accent-hover));
+        color: white;
+        border-color: var(--accent-color);
+        box-shadow: 0 4px 12px rgba(108, 92, 231, 0.4);
+    }
+
+    .mood-item .emoji {
+        font-size: 1.1rem;
+    }
+
+    .mood-item .name {
+        font-weight: 600;
+        font-size: 0.85rem;
+    }
+</style>

@@ -1,0 +1,144 @@
+﻿@page "/"
+@using VibeScribe.Models
+@using VibeScribe.Data
+@inject DatabaseService DbService
+@inject NavigationManager Nav
+
+<div class="animate-fade-in">
+    <div class="header-section" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px;">
+        <div>
+            <h1>Hello, Writer! 👋</h1>
+            <p style="color: var(--text-secondary);">Ready to capture your thoughts?</p>
+        </div>
+        <div class="streak-badge glass-panel" style="padding: 10px 20px; display: flex; align-items: center; gap: 10px;">
+            <span style="font-size: 1.5rem;">🔥</span>
+            <div>
+                <div style="font-weight: bold; font-size: 1.2rem;">@CurrentStreak Days</div>
+                <div style="font-size: 0.8rem; color: var(--text-secondary);">Current Streak</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid-2">
+        <div class="card glass-panel" style="border: none;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                <h3>Today's Entry</h3>
+                <span style="font-size: 0.9rem; color: var(--text-secondary);">@DateTime.Now.ToString("MMM dd, yyyy")</span>
+            </div>
+            
+            @if (TodayEntry != null)
+            {
+                <div style="margin: 20px 0; padding: 20px; background: var(--bg-primary); border-radius: 12px; border: 1px solid var(--border-color);">
+                    <h4 style="margin-bottom: 10px;">@TodayEntry.Title</h4>
+                    <p style="margin-bottom: 15px; font-style: italic;">"@GetSnippet(TodayEntry.Content)"</p>
+                    <div class="mood-display">
+                        @if (TodayEntry.PrimaryMood != null)
+                        {
+                            <span class="mood-badge mood-@TodayEntry.PrimaryMood.Type.ToLower()">@TodayEntry.PrimaryMood.Emoji @TodayEntry.PrimaryMood.Name</span>
+                        }
+                    </div>
+                </div>
+                <button class="btn btn-primary" style="width: 100%;" @onclick='() => Nav.NavigateTo($"/journal/edit/{TodayEntry.Id}")'>Edit Entry</button>
+            }
+            else
+            {
+                <div style="margin: 30px 0; text-align: center; color: var(--text-secondary);">
+                    <div style="font-size: 3rem; margin-bottom: 10px; opacity: 0.5;">📝</div>
+                    <p>You haven't written anything today yet.</p>
+                </div>
+                <button class="btn btn-primary" style="width: 100%;" @onclick="CreateNewEntry">Start Writing ✍️</button>
+            }
+        </div>
+
+        <div class="card glass-panel" style="border: none;">
+            <h3>Mood Overview</h3>
+            <div style="height: 200px; display: flex; align-items: center; justify-content: center; flex-direction: column;">
+                @if (MoodCounts.Any())
+                {
+                     <div style="display: flex; gap: 15px; align-items: flex-end; height: 150px; width: 100%; padding: 0 20px;">
+                        @foreach (var mood in MoodCounts)
+                        {
+                            <div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px;">
+                                <div style="width: 100%; background: linear-gradient(to top, var(--accent-color), var(--accent-hover)); opacity: 0.8; border-radius: 8px 8px 0 0; height: @(Math.Max(mood.Value * 100 / MaxMoodCount, 5))%; transition: height 1s ease;" title="@mood.Key: @mood.Value"></div>
+                                <span style="font-size: 0.8rem; font-weight: 600;">@mood.Key</span>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p style="color: var(--text-secondary);">No mood data yet.</p>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private JournalEntry TodayEntry;
+    private int CurrentStreak = 0;
+    private Dictionary<string, int> MoodCounts = new Dictionary<string, int>();
+    private int MaxMoodCount = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        TodayEntry = await DbService.GetEntryByDateAsync(DateTime.Now);
+        var entries = await DbService.GetEntriesAsync();
+        CurrentStreak = CalculateStreak(entries);
+        CalculateMoodStats(entries);
+    }
+
+    private void CreateNewEntry()
+    {
+        Nav.NavigateTo("/journal/create");
+    }
+
+    private string GetSnippet(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        return content.Length > 100 ? content.Substring(0, 100) + "..." : content;
+    }
+
+    private int CalculateStreak(List<JournalEntry> entries)
+    {
+        if (entries == null || !entries.Any()) return 0;
+        
+        var orderedDates = entries.Select(e => e.Date.Date).Distinct().OrderByDescending(d => d).ToList();
+        if (!orderedDates.Any()) return 0;
+
+        int streak = 0;
+        var checkDate = DateTime.Now.Date;
+        
+        // If today is not present, check if yesterday is present to start counting
+        if (!orderedDates.Contains(checkDate)) 
+        {
+             if (orderedDates.Contains(checkDate.AddDays(-1)))
+             {
+                 checkDate = checkDate.AddDays(-1);
+             }
+             else
+             {
+                 return 0;
+             }
+        }
+        
+        while (orderedDates.Contains(checkDate))
+        {
+            streak++;
+            checkDate = checkDate.AddDays(-1);
+        }
+
+        return streak;
+    }
+
+    private void CalculateMoodStats(List<JournalEntry> entries)
+    {
+        var groups = entries.Where(e => e.PrimaryMood != null)
+                            .GroupBy(e => e.PrimaryMood.Type)
+                            .Select(g => new { Type = g.Key, Count = g.Count() })
+                            .ToList();
+        
+        MoodCounts = groups.ToDictionary(g => g.Type, g => g.Count);
+        if (MoodCounts.Any()) MaxMoodCount = MoodCounts.Values.Max();
+    }
+}

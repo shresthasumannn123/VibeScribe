@@ -1,0 +1,288 @@
+@page "/journal"
+@using VibeScribe.Models
+@using VibeScribe.Data
+@using HtmlAgilityPack
+@inject DatabaseService DbService
+@inject NavigationManager Nav
+
+<div class="animate-fade-in">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+        <h2>My Journal</h2>
+        <button class="btn btn-primary" @onclick="CreateNew">New Entry</button>
+    </div>
+
+    <div class="card glass-panel" style="border: none;">
+        <div class="grid-3" style="margin-bottom: 20px;">
+            <input type="text" class="form-control" placeholder="Search title or content..." @bind="SearchTerm" @bind:event="oninput" @onkeyup="FilterEntries" />
+            <select class="form-control" @bind="SelectedMoodFilter" @bind:after="FilterEntries">
+                <option value="0">All Moods</option>
+                @foreach (var mood in Moods)
+                {
+                    <option value="@mood.Id">@mood.Emoji @mood.Name</option>
+                }
+            </select>
+            <input type="date" class="form-control" @bind="SelectedDateFilter" @bind:after="FilterEntries" />
+        </div>
+        
+        <div style="display: flex; gap: 10px; margin-bottom: 20px;">
+            <button class="btn @(IsListView ? "btn-primary" : "btn-secondary")" @onclick="() => IsListView = true">List View</button>
+            <button class="btn @(!IsListView ? "btn-primary" : "btn-secondary")" @onclick="() => IsListView = false">Calendar View</button>
+        </div>
+        
+        @if (FilteredEntries == null)
+        {
+            <div style="text-align: center; padding: 40px;">
+                <div class="spinner-border text-primary" role="status"></div>
+                <p>Loading your memories...</p>
+            </div>
+        }
+        else if (IsListView)
+        {
+            if (!FilteredEntries.Any())
+            {
+                <div style="text-align: center; padding: 40px; color: var(--text-secondary);">
+                    <div style="font-size: 2rem; margin-bottom: 10px;">📭</div>
+                    <p>No entries found matching your filters.</p>
+                </div>
+            }
+            else
+            {
+                <div class="entries-list">
+                    @foreach (var entry in PaginatedEntries)
+                    {
+                        <div class="entry-item" @onclick="() => EditEntry(entry.Id)">
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                                <div>
+                                    <h4 style="margin-bottom: 5px; color: var(--accent-color);">@entry.Title</h4>
+                                    <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 10px;">
+                                        @entry.Date.ToLongDateString()
+                                    </div>
+                                    <p style="color: var(--text-primary); font-size: 0.95rem; line-height: 1.5;">@GetSnippet(entry.Content)</p>
+                                </div>
+                                <div style="text-align: right;">
+                                    @if (entry.PrimaryMood != null)
+                                    {
+                                        <span class="mood-badge mood-@entry.PrimaryMood.Type.ToLower()">@entry.PrimaryMood.Emoji</span>
+                                    }
+                                </div>
+                            </div>
+                            <div style="margin-top: 10px;">
+                                @if (entry.Tags != null)
+                                {
+                                    @foreach (var tag in entry.Tags.Take(3))
+                                    {
+                                        <span style="font-size: 0.75rem; background: var(--bg-primary); padding: 4px 10px; border-radius: 12px; margin-right: 5px; border: 1px solid var(--border-color);">#@tag.Name</span>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <!-- Pagination -->
+                @if (TotalPages > 1)
+                {
+                    <div class="pagination-container">
+                        <button class="btn btn-secondary btn-sm" @onclick="PreviousPage" disabled="@(CurrentPage == 1)">
+                            ← Previous
+                        </button>
+                        <span class="pagination-info">
+                            Page @CurrentPage of @TotalPages (@FilteredEntries.Count entries)
+                        </span>
+                        <button class="btn btn-secondary btn-sm" @onclick="NextPage" disabled="@(CurrentPage == TotalPages)">
+                            Next →
+                        </button>
+                    </div>
+                }
+            }
+        }
+        else
+        {
+            <div class="calendar-view">
+                <div class="calendar-header" style="text-align: center; margin-bottom: 20px;">
+                    <h3>@DateTime.Now.ToString("MMMM yyyy")</h3>
+                </div>
+                <div class="calendar-grid">
+                    @for (int i = 1; i <= DateTime.DaysInMonth(DateTime.Now.Year, DateTime.Now.Month); i++)
+                    {
+                        var date = new DateTime(DateTime.Now.Year, DateTime.Now.Month, i);
+                        var entry = AllEntries.FirstOrDefault(e => e.Date.Date == date.Date);
+                        <div class="calendar-day @(entry != null ? "has-entry" : "")" @onclick="() => OnCalendarDayClick(entry)">
+                            <span class="day-number" style="font-weight: bold; color: var(--text-secondary);">@i</span>
+                            @if (entry != null && entry.PrimaryMood != null)
+                            {
+                                <span class="day-mood" style="font-size: 1.5rem; margin-top: 5px;">@entry.PrimaryMood.Emoji</span>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<JournalEntry> AllEntries;
+    private List<JournalEntry> FilteredEntries;
+    private List<Mood> Moods = new();
+
+    private string SearchTerm = "";
+    private int SelectedMoodFilter = 0;
+    private DateTime? SelectedDateFilter = null;
+    private bool IsListView = true;
+
+    // Pagination
+    private int CurrentPage = 1;
+    private int PageSize = 10;
+    private int TotalPages => (int)Math.Ceiling((double)(FilteredEntries?.Count ?? 0) / PageSize);
+    private List<JournalEntry> PaginatedEntries => 
+        FilteredEntries?.Skip((CurrentPage - 1) * PageSize).Take(PageSize).ToList() ?? new List<JournalEntry>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        AllEntries = await DbService.GetEntriesAsync();
+        Moods = await DbService.GetMoodsAsync();
+        FilterEntries();
+    }
+
+    private void FilterEntries()
+    {
+        var query = AllEntries.AsEnumerable();
+
+        if (!string.IsNullOrWhiteSpace(SearchTerm))
+        {
+            query = query.Where(e => (e.Title?.Contains(SearchTerm, StringComparison.OrdinalIgnoreCase) ?? false) || 
+                                     (e.Content?.Contains(SearchTerm, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+
+        if (SelectedMoodFilter != 0)
+        {
+            query = query.Where(e => e.PrimaryMoodId == SelectedMoodFilter || 
+                                     (e.SecondaryMoodIds != null && e.SecondaryMoodIds.Split(',').Contains(SelectedMoodFilter.ToString())));
+        }
+
+        if (SelectedDateFilter.HasValue)
+        {
+            query = query.Where(e => e.Date.Date == SelectedDateFilter.Value.Date);
+        }
+
+        FilteredEntries = query.ToList();
+        CurrentPage = 1; // Reset to first page when filtering
+    }
+
+    private void NextPage()
+    {
+        if (CurrentPage < TotalPages)
+        {
+            CurrentPage++;
+        }
+    }
+
+    private void PreviousPage()
+    {
+        if (CurrentPage > 1)
+        {
+            CurrentPage--;
+        }
+    }
+
+    private void CreateNew()
+    {
+        Nav.NavigateTo("/journal/create");
+    }
+
+    private void EditEntry(int id)
+    {
+        Nav.NavigateTo($"/journal/edit/{id}");
+    }
+    
+    private void OnCalendarDayClick(JournalEntry entry)
+    {
+        if (entry != null)
+        {
+            EditEntry(entry.Id);
+        }
+        else
+        {
+            // Optional: Create entry for that day?
+            // For now, just do nothing or maybe navigate to create with date param
+        }
+    }
+
+    private string GetSnippet(string content)
+    {
+        if (string.IsNullOrEmpty(content)) return "";
+        
+        // Strip HTML tags to show plain text preview
+        var doc = new HtmlDocument();
+        doc.LoadHtml(content);
+        var plainText = doc.DocumentNode.InnerText;
+        
+        // Remove extra whitespace
+        plainText = System.Text.RegularExpressions.Regex.Replace(plainText, @"\s+", " ").Trim();
+        
+        return plainText.Length > 150 ? plainText.Substring(0, 150) + "..." : plainText;
+    }
+}
+
+<style>
+    .entry-item {
+        padding: 15px;
+        border-bottom: 1px solid var(--border-color);
+        cursor: pointer;
+        transition: background-color 0.2s;
+    }
+    .entry-item:last-child {
+        border-bottom: none;
+    }
+    .entry-item:hover {
+        background-color: rgba(0,0,0,0.02);
+    }
+    
+    .calendar-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 10px;
+    }
+    .calendar-day {
+        aspect-ratio: 1;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.2s;
+        background: var(--bg-secondary);
+    }
+    .calendar-day:hover {
+        transform: scale(1.05);
+        box-shadow: var(--card-shadow);
+    }
+    .calendar-day.has-entry {
+        border-color: var(--accent-color);
+        background: rgba(108, 92, 231, 0.05);
+    }
+
+    .pagination-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 20px;
+        padding: 20px 0;
+        margin-top: 20px;
+        border-top: 1px solid var(--border-color);
+    }
+
+    .pagination-info {
+        font-size: 0.9rem;
+        color: var(--text-secondary);
+        font-weight: 500;
+    }
+
+    .btn-sm {
+        padding: 8px 16px;
+        font-size: 0.85rem;
+    }
+</style>

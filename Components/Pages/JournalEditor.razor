@@ -1,0 +1,632 @@
+@page "/journal/create"
+@page "/journal/edit/{Id:int}"
+@using VibeScribe.Models
+@using VibeScribe.Data
+@using VibeScribe.Components.UI
+@inject DatabaseService DbService
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="form-container animate-fade-in">
+    <div class="form-header">
+        <h2>✏️ Edit Journal Entry</h2>
+    </div>
+
+    <div class="form-content">
+        <!-- Row 1: Date and Title -->
+        <div class="form-row">
+            <div class="form-group half-width">
+                <label>Entry Date*</label>
+                <input type="date" class="form-input" value="@Entry.Date.ToString("yyyy-MM-dd")" @onchange="OnDateChanged" disabled="@(Id != 0)" />
+            </div>
+            <div class="form-group half-width">
+                <label>Title (Optional)</label>
+                <input type="text" class="form-input" @bind="Entry.Title" placeholder="Enter title" />
+            </div>
+        </div>
+
+        <!-- Row 2: Moods -->
+        <div class="form-row">
+            <div class="form-group third-width">
+                <label>Primary Mood **</label>
+                <select class="form-select" @bind="Entry.PrimaryMoodId">
+                    <option value="0">Select mood</option>
+                    @foreach (var mood in Moods)
+                    {
+                        <option value="@mood.Id">@mood.Emoji @mood.Name (@mood.Type)</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group third-width">
+                <label>Secondary Mood 1 (Optional)</label>
+                <select class="form-select" @bind="SecondaryMood1">
+                    <option value="0">Select mood</option>
+                    @foreach (var mood in Moods)
+                    {
+                        <option value="@mood.Id">@mood.Emoji @mood.Name (@mood.Type)</option>
+                    }
+                </select>
+            </div>
+            <div class="form-group third-width">
+                <label>Secondary Mood 2 (Optional)</label>
+                <select class="form-select" @bind="SecondaryMood2">
+                    <option value="0">Select mood</option>
+                    @foreach (var mood in Moods)
+                    {
+                        <option value="@mood.Id">@mood.Emoji @mood.Name (@mood.Type)</option>
+                    }
+                </select>
+            </div>
+        </div>
+
+        <!-- Row 3: Category and Tags -->
+        <div class="form-row">
+            <div class="form-group half-width">
+                <label>Category (Optional)</label>
+                <input type="text" class="form-input" @bind="CategoryInput" placeholder="Enter category" />
+            </div>
+            <div class="form-group half-width">
+                <label>Tags (Optional)</label>
+                <select class="form-select" value="@SelectedTagId" @onchange="AddTagFromDropdown">
+                    <option value="0">Select tags</option>
+                    @foreach (var tag in Tags)
+                    {
+                        <option value="@tag.Id">@tag.Name</option>
+                    }
+                </select>
+                @if (SelectedTagIds.Any())
+                {
+                    <div class="selected-tags">
+                        @foreach (var tagId in SelectedTagIds)
+                        {
+                            var tag = Tags.FirstOrDefault(t => t.Id == tagId);
+                            if (tag != null)
+                            {
+                                <span class="tag-pill">
+                                    @tag.Name
+                                    <button type="button" @onclick="() => RemoveTag(tagId)">×</button>
+                                </span>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Content Section with Rich Text Editor -->
+        <div class="form-group full-width">
+            <label>Content</label>
+            <div class="editor-toolbar-flat">
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("bold")' title="Bold">
+                    <strong>B</strong>
+                </button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("italic")' title="Italic">
+                    <em>I</em>
+                </button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("underline")' title="Underline">
+                    <u>U</u>
+                </button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("strikethrough")' title="Strikethrough">
+                    <s>S</s>
+                </button>
+                <span class="toolbar-separator">|</span>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyHeading("h1")' title="Heading 1">H1</button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyHeading("h2")' title="Heading 2">H2</button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyHeading("h3")' title="Heading 3">H3</button>
+                <span class="toolbar-separator">|</span>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("insertUnorderedList")' title="Bullet List">
+                    ≡
+                </button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("insertOrderedList")' title="Numbered List">
+                    1.
+                </button>
+                <span class="toolbar-separator">|</span>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => InsertLink()' title="Insert Link">
+                    🔗
+                </button>
+                <button type="button" class="toolbar-btn-flat" @onclick='() => ApplyFormat("removeFormat")' title="Clear Format">
+                    ✖
+                </button>
+            </div>
+            <div id="rich-editor" 
+                 class="rich-text-editor" 
+                 contenteditable="true" 
+                 @oninput="OnContentChanged"
+                 @onfocusout="SaveContentFromEditor">
+            </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="form-actions">
+            <button class="btn btn-secondary" @onclick="Cancel">Cancel</button>
+            @if (Id != 0)
+            {
+                <button class="btn btn-danger" @onclick="DeleteEntry">Delete Entry</button>
+            }
+            <button class="btn btn-primary" @onclick="SaveEntry">Save Entry</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private JournalEntry Entry = new JournalEntry { Date = DateTime.Now };
+    private List<Mood> Moods = new();
+    private List<Tag> Tags = new();
+    
+    private List<int> SelectedTagIds = new();
+    private int SecondaryMood1 = 0;
+    private int SecondaryMood2 = 0;
+    private int SelectedTagId = 0;
+    private string CategoryInput = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Moods = await DbService.GetMoodsAsync();
+        Tags = await DbService.GetTagsAsync();
+
+        if (Id != 0)
+        {
+            Entry = await DbService.GetEntryAsync(Id);
+            if (Entry == null)
+            {
+                Nav.NavigateTo("/journal");
+                return;
+            }
+            
+            // Load secondary moods
+            if (!string.IsNullOrEmpty(Entry.SecondaryMoodIds))
+            {
+                var secondaryIds = Entry.SecondaryMoodIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+                if (secondaryIds.Count > 0) SecondaryMood1 = secondaryIds[0];
+                if (secondaryIds.Count > 1) SecondaryMood2 = secondaryIds[1];
+            }
+                
+            if (!string.IsNullOrEmpty(Entry.TagIds))
+                SelectedTagIds = Entry.TagIds.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToList();
+
+            // Load content into rich editor
+            await JS.InvokeVoidAsync("loadEditorContent", Entry.Content ?? "");
+        }
+        else
+        {
+            var existing = await DbService.GetEntryByDateAsync(DateTime.Now);
+            if (existing != null)
+            {
+                Nav.NavigateTo($"/journal/edit/{existing.Id}");
+            }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Id != 0)
+        {
+            // Load content into editor after render
+            await JS.InvokeVoidAsync("loadEditorContent", Entry.Content ?? "");
+        }
+    }
+
+    private async Task OnDateChanged(ChangeEventArgs e)
+    {
+        if (DateTime.TryParse(e.Value?.ToString(), out DateTime newDate))
+        {
+            // Check if an entry already exists for this date
+            var existing = await DbService.GetEntryByDateAsync(newDate);
+            if (existing != null && existing.Id != Entry.Id)
+            {
+                await JS.InvokeVoidAsync("alert", $"An entry already exists for {newDate:MMM dd, yyyy}. Only one entry per day is allowed.");
+                Entry.Date = DateTime.Now; // Reset to today
+                StateHasChanged();
+                return;
+            }
+            Entry.Date = newDate;
+        }
+    }
+
+    private void AddTagFromDropdown(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int tagId) && tagId > 0)
+        {
+            if (!SelectedTagIds.Contains(tagId))
+            {
+                SelectedTagIds.Add(tagId);
+            }
+            SelectedTagId = 0; // Reset dropdown
+        }
+    }
+
+    private void RemoveTag(int tagId)
+    {
+        SelectedTagIds.Remove(tagId);
+    }
+
+    private async Task ApplyFormat(string command)
+    {
+        await JS.InvokeVoidAsync("applyFormat", command);
+    }
+
+    private async Task ApplyHeading(string tag)
+    {
+        await JS.InvokeVoidAsync("applyHeading", tag);
+    }
+
+    private async Task InsertLink()
+    {
+        await JS.InvokeVoidAsync("insertLink");
+    }
+
+    private void OnContentChanged()
+    {
+        // Content is being edited
+    }
+
+    private async Task SaveContentFromEditor()
+    {
+        Entry.Content = await JS.InvokeAsync<string>("getEditorContent");
+    }
+
+    private async Task SaveEntry()
+    {
+        if (string.IsNullOrWhiteSpace(Entry.Title)) Entry.Title = "Untitled Entry";
+        if (Entry.PrimaryMoodId == 0)
+        {
+            await JS.InvokeVoidAsync("alert", "Please select a primary mood");
+            return;
+        }
+
+        // Save content from editor
+        Entry.Content = await JS.InvokeAsync<string>("getEditorContent");
+
+        // Build secondary moods string
+        var secondaryMoods = new List<int>();
+        if (SecondaryMood1 > 0) secondaryMoods.Add(SecondaryMood1);
+        if (SecondaryMood2 > 0) secondaryMoods.Add(SecondaryMood2);
+        Entry.SecondaryMoodIds = string.Join(",", secondaryMoods);
+
+        Entry.TagIds = string.Join(",", SelectedTagIds);
+
+        // Check for duplicate date (for both new and edit)
+        var existing = await DbService.GetEntryByDateAsync(Entry.Date);
+        if (existing != null && existing.Id != Entry.Id)
+        {
+            await JS.InvokeVoidAsync("alert", $"An entry already exists for {Entry.Date:MMM dd, yyyy}. Only one entry per day is allowed.");
+            return;
+        }
+
+        await DbService.SaveEntryAsync(Entry);
+        Nav.NavigateTo("/journal");
+    }
+
+    private async Task DeleteEntry()
+    {
+        var confirmed = await JS.InvokeAsync<bool>("confirm", "Are you sure you want to delete this entry?");
+        if (confirmed)
+        {
+            await DbService.DeleteEntryAsync(Entry);
+            Nav.NavigateTo("/journal");
+        }
+    }
+
+    private void Cancel()
+    {
+        Nav.NavigateTo("/journal");
+    }
+}
+
+<script>
+    window.loadEditorContent = (html) => {
+        const editor = document.getElementById('rich-editor');
+        if (editor) {
+            editor.innerHTML = html || '';
+        }
+    };
+
+    window.getEditorContent = () => {
+        const editor = document.getElementById('rich-editor');
+        return editor ? editor.innerHTML : '';
+    };
+
+    window.applyFormat = (command) => {
+        const editor = document.getElementById('rich-editor');
+        if (!editor) return;
+
+        editor.focus();
+
+        if (command === 'removeFormat') {
+            // Get the selected text
+            const selection = window.getSelection();
+            if (selection.rangeCount > 0) {
+                const range = selection.getRangeAt(0);
+                
+                // Extract plain text from selection
+                const selectedText = range.toString();
+                
+                if (selectedText) {
+                    // Create a text node with the plain text
+                    const textNode = document.createTextNode(selectedText);
+                    
+                    // Delete the selected content and insert plain text
+                    range.deleteContents();
+                    range.insertNode(textNode);
+                    
+                    // Move cursor after inserted text
+                    range.setStartAfter(textNode);
+                    range.collapse(true);
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+                } else {
+                    // If no text selected, remove formatting from entire editor
+                    const plainText = editor.innerText;
+                    editor.innerHTML = plainText.replace(/\n/g, '<br>');
+                }
+            }
+        } else {
+            // Use standard execCommand for other formats
+            document.execCommand(command, false, null);
+        }
+        
+        editor.focus();
+    };
+
+    window.applyHeading = (tag) => {
+        document.execCommand('formatBlock', false, tag);
+        document.getElementById('rich-editor')?.focus();
+    };
+
+    window.insertLink = () => {
+        const url = prompt('Enter URL:');
+        if (url) {
+            document.execCommand('createLink', false, url);
+        }
+        document.getElementById('rich-editor')?.focus();
+    };
+</script>
+
+<style>
+    .form-container {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 20px;
+    }
+
+    .form-header {
+        background: var(--bg-secondary);
+        border-radius: 12px 12px 0 0;
+        padding: 20px 30px;
+        border: 1px solid var(--border-color);
+        border-bottom: none;
+    }
+
+    .form-header h2 {
+        margin: 0;
+        font-size: 1.5rem;
+        color: var(--text-primary);
+    }
+
+    .form-content {
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        border-radius: 0 0 12px 12px;
+        padding: 30px;
+    }
+
+    .form-row {
+        display: flex;
+        gap: 20px;
+        margin-bottom: 20px;
+    }
+
+    .form-group {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .form-group.half-width {
+        flex: 1;
+    }
+
+    .form-group.third-width {
+        flex: 1;
+    }
+
+    .form-group.full-width {
+        width: 100%;
+    }
+
+    .form-group label {
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: 8px;
+    }
+
+    .form-input,
+    .form-select {
+        padding: 10px 14px;
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 0.95rem;
+        font-family: var(--font-family);
+        transition: all 0.2s;
+    }
+
+    .form-input:focus,
+    .form-select:focus {
+        outline: none;
+        border-color: var(--accent-color);
+        box-shadow: 0 0 0 3px var(--accent-light);
+    }
+
+    .form-select {
+        cursor: pointer;
+    }
+
+    .selected-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+    }
+
+    .tag-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        background: var(--accent-color);
+        color: white;
+        border-radius: 16px;
+        font-size: 0.85rem;
+        font-weight: 500;
+    }
+
+    .tag-pill button {
+        background: none;
+        border: none;
+        color: white;
+        font-size: 1.2rem;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0;
+        margin-left: 4px;
+    }
+
+    .tag-pill button:hover {
+        opacity: 0.8;
+    }
+
+    /* Rich Text Editor */
+    .editor-toolbar-flat {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 8px 12px;
+        background: var(--bg-secondary);
+        border: 1px solid var(--border-color);
+        border-bottom: none;
+        border-radius: 8px 8px 0 0;
+    }
+
+    .toolbar-btn-flat {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        padding: 6px 10px;
+        cursor: pointer;
+        color: var(--text-primary);
+        font-size: 0.9rem;
+        font-weight: 600;
+        transition: all 0.15s;
+        min-width: 32px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .toolbar-btn-flat:hover {
+        background: var(--bg-primary);
+        border-color: var(--border-color);
+    }
+
+    .toolbar-btn-flat:active {
+        background: var(--accent-light);
+    }
+
+    .toolbar-separator {
+        color: var(--border-color);
+        margin: 0 4px;
+    }
+
+    .rich-text-editor {
+        min-height: 300px;
+        padding: 16px;
+        border: 1px solid var(--border-color);
+        border-radius: 0 0 8px 8px;
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 1rem;
+        line-height: 1.6;
+        outline: none;
+        overflow-y: auto;
+        font-family: 'Georgia', 'Times New Roman', serif;
+    }
+
+    .rich-text-editor:focus {
+        border-color: var(--accent-color);
+        box-shadow: 0 0 0 3px var(--accent-light);
+    }
+
+    .rich-text-editor:empty:before {
+        content: 'Start writing...';
+        color: var(--text-secondary);
+        opacity: 0.5;
+    }
+
+    /* Rich text content styling */
+    .rich-text-editor h1 {
+        font-size: 2rem;
+        margin: 16px 0;
+    }
+
+    .rich-text-editor h2 {
+        font-size: 1.5rem;
+        margin: 14px 0;
+    }
+
+    .rich-text-editor h3 {
+        font-size: 1.25rem;
+        margin: 12px 0;
+    }
+
+    .rich-text-editor ul,
+    .rich-text-editor ol {
+        margin: 12px 0;
+        padding-left: 30px;
+    }
+
+    .rich-text-editor li {
+        margin: 6px 0;
+    }
+
+    .rich-text-editor a {
+        color: var(--accent-color);
+        text-decoration: underline;
+    }
+
+    /* Form Actions */
+    .form-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 12px;
+        margin-top: 30px;
+        padding-top: 20px;
+        border-top: 1px solid var(--border-color);
+    }
+
+    @@media (max-width: 768px) {
+        .form-row {
+            flex-direction: column;
+        }
+
+        .form-group.half-width,
+        .form-group.third-width {
+            width: 100%;
+        }
+
+        .form-content {
+            padding: 20px;
+        }
+
+        .form-actions {
+            flex-direction: column;
+        }
+
+        .form-actions button {
+            width: 100%;
+        }
+    }
+</style>

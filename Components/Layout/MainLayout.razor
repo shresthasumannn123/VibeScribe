@@ -1,0 +1,36 @@
+﻿@inherits LayoutComponentBase
+@inject VibeScribe.Services.SecurityService Security
+
+@if (IsLocked)
+{
+    <VibeScribe.Components.UI.LockScreen OnUnlocked="Unlock" />
+}
+else
+{
+    <div class="app-container">
+        <div class="sidebar glass-panel" style="border-radius: 0; border-left: none; border-top: none; border-bottom: none;">
+            <NavMenu />
+        </div>
+
+        <main class="main-content">
+            @Body
+        </main>
+    </div>
+}
+
+@code {
+    private bool IsLocked = false;
+
+    protected override void OnInitialized()
+    {
+        if (Security.HasPin())
+        {
+            IsLocked = true;
+        }
+    }
+
+    private void Unlock()
+    {
+        IsLocked = false;
+    }
+}
